@@ -35,3 +35,22 @@ test('profiles are sanitized and shown relative to each player',async()=>{
  const fallback=await service({method:'POST',token:c,body:{action:'create',count:10,profile:{name:' '.repeat(30),avatar:'invalid'}}});
  assert.deepEqual(fallback.profiles[0],{name:'Player',avatar:'bolt'});
 });
+
+test('shared Auto/Manual mode cancels countdowns and manual next advances once',async(t)=>{
+ const {service,store,code,start}=await setup();let now=Date.now();t.mock.method(Date,'now',()=>now);
+ let current=await service({method:'POST',code,token:a,body:{action:'call',stat:'hp',version:start.version}});
+ current=await service({method:'POST',code,token:b,body:{action:'pace',autoRounds:false,version:current.version}});
+ assert.equal(current.autoRounds,false);assert.equal(current.nextRoundAt,null);
+ now+=10000;const host=await service({method:'GET',code,token:a});assert.equal(host.game.round,1);assert.equal(host.autoRounds,false);
+ const advances=await Promise.allSettled([a,b].map(token=>service({method:'POST',code,token,body:{action:'next',version:current.version}})));
+ assert.equal(advances.filter(r=>r.status==='fulfilled').length,1);assert.equal((await store.get(code)).game.round,2);
+ const room=await store.get(code),caller=room.game.caller==='player'?a:b;
+ current=await service({method:'POST',code,token:caller,body:{action:'call',stat:'hp',version:room.version}});
+ assert.equal(current.nextRoundAt,null);
+ current=await service({method:'POST',code,token:a,body:{action:'pace',autoRounds:true,version:current.version}});
+ assert.equal(current.nextRoundAt,now+5000);
+ now+=1000;current=await service({method:'POST',code,token:b,body:{action:'pace',autoRounds:true,version:current.version}});
+ assert.equal(current.nextRoundAt,now+4000);
+ await assert.rejects(service({method:'POST',code,token:a,body:{action:'pace',autoRounds:'false',version:current.version}}),e=>e.status===400);
+ now+=4000;assert.equal((await service({method:'GET',code,token:b})).game.round,3);
+});

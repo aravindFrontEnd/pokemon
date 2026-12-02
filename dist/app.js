@@ -3,6 +3,33 @@ import {createCryPlayer} from './audio.mjs';
 import {STATS,prepare,deal,battle,bestStat,nextRound,shuffleDecks} from './game.mjs';
 const $=s=>document.querySelector(s),name=s=>s.split('-').map(p=>p[0].toUpperCase()+p.slice(1)).join(' ');
 let cards=[],game=null,shuffled=false,online=false,onlineState=null,computerCall=null,revealing=false,revealRun=0;
+let autoRounds=true,soloTimer=null,soloStage=null,soloDeadline=0;
+try{autoRounds=localStorage.getItem('card-club-auto-rounds')!=='false'}catch{}
+function clearSoloCountdown(){clearTimeout(soloTimer);soloTimer=null;soloStage=null;soloDeadline=0}
+function syncPace(){
+ const automatic=online?onlineState?.autoRounds!==false:autoRounds;
+ $('#auto-rounds').setAttribute('aria-checked',String(automatic));$('#auto-rounds').disabled=online&&(!onlineState?.code||onlineState?.phase==='closed');
+ $('#pace-label').textContent=automatic?'Auto rounds':'Manual rounds';$('#pace-detail').textContent=automatic?'5-second countdown':'Tap to continue';
+ if(online){clearSoloCountdown();return}
+ const stage=autoRounds&&!game?.finished?(game?.result||computerCall):null;
+ if(!stage){clearSoloCountdown();$('#round-countdown').hidden=true;return}
+ $('#next').hidden=true;
+ if(soloStage!==stage){clearSoloCountdown();soloStage=stage;soloDeadline=Date.now()+5000}
+ clearTimeout(soloTimer);
+ function tick(){
+  if(online||!autoRounds||game?.finished||soloStage!==stage)return;
+  const seconds=Math.max(0,Math.ceil((soloDeadline-Date.now())/1000));
+  $('#round-countdown').hidden=false;$('#round-countdown').textContent=seconds?`${computerCall?'Revealing cards':'Next round'} in ${seconds}…`:'Starting…';
+  if(!seconds&&!revealing&&!$('#restart-dialog').open){clearSoloCountdown();$('#round-countdown').hidden=true;advanceSolo();return}
+  soloTimer=setTimeout(tick,100);
+ }
+ tick();
+}
+$('#auto-rounds').onclick=()=>{
+ if(revealing)return;
+ if(online){window.dispatchEvent(new CustomEvent('online-action',{detail:{action:'pace',autoRounds:onlineState?.autoRounds===false}}));return}
+ autoRounds=!autoRounds;try{localStorage.setItem('card-club-auto-rounds',String(autoRounds))}catch{}render();
+};
 let playerProfile=cleanProfile();
 try{playerProfile=cleanProfile(JSON.parse(localStorage.getItem('card-club-profile')))}catch{}
 window.getPlayerProfile=()=>({...playerProfile});
@@ -34,6 +61,7 @@ function cardView(p,side,sample=false){
 function back(){const card=document.createElement('div');card.className='card-back';card.setAttribute('aria-label',opponentName()+' card is face down');card.innerHTML='<span class="back-brand">POKÉMON</span><img class="ball" src="./assets/poke-ball.png" alt="" width="80" height="80"><span class="back-note">CARD CLUB</span>';if(computerCall&&!online){const call=document.createElement('div');call.className='call-announcement';const label=document.createElement('span');label.textContent='Computer calls';const stat=document.createElement('strong');stat.textContent=STATS.find(s=>s[0]===computerCall)[1];call.append(label,stat);card.replaceChildren(call)}return card}
 function render(){
  renderGame();
+ syncPace();
  document.body.classList.toggle('match-active',!!game&&!game.finished);
  const own=onlineState?.profiles?.[0]||playerProfile,other=onlineState?.profiles?.[1];
  $('#player-display-name').textContent=own.name;paintAvatar($('#player-avatar'),own.avatar);
@@ -49,7 +77,7 @@ function renderGame(){
  $('#next').hidden=(!result&&!computerCall)||!!game.finished;$('#next').disabled=false;$('#next').textContent=computerCall?'Reveal cards':game.caller==='computer'?'Next round · Computer calls':'Next round · Your call';$('#shuffle').disabled=!result||!!game.finished||shuffled;$('#shuffle').textContent=shuffled?'✓ Both decks shuffled':'⤨ Shuffle both decks';
  if(result){const label=STATS.find(s=>s[0]===result.key)[1];$('#turn-label').textContent=`${result.caller==='player'?'YOU':'COMPUTER'} CALLED ${label.toUpperCase()}`;$('#message').textContent=result.winner==='tie'?'A tie. Cards go back.':result.winner==='player'?'That round is yours.':'Computer takes this one.';$('#explanation').textContent=`${name(p.name)} ${p[result.key]} vs ${name(c.name)} ${c[result.key]}. ${result.key==='rank'?'Lower rank wins.':'Higher wins.'} ${result.winner==='tie'?'The caller switches.':'Both cards join the winner’s deck.'}`}
  else{$('#turn-label').textContent='YOUR TURN TO CALL';$('#message').textContent='Choose your strongest stat.';$('#explanation').textContent='Tap a stat on your card to reveal your opponent. Lower power rank is better.'}
- if(computerCall){const label=STATS.find(s=>s[0]===computerCall)[1];$('#turn-label').textContent='COMPUTER’S TURN';$('#message').textContent='Computer calls '+label+'.';$('#explanation').textContent=(computerCall==='rank'?'Lower rank wins.':'Higher '+label.toLowerCase()+' wins.')+' Reveal the cards when you’re ready.';}
+ if(computerCall){const label=STATS.find(s=>s[0]===computerCall)[1];$('#turn-label').textContent='COMPUTER’S TURN';$('#message').textContent='Computer calls '+label+'.';$('#explanation').textContent=(computerCall==='rank'?'Lower rank wins.':'Higher '+label.toLowerCase()+' wins.')+(autoRounds?' The cards will reveal after the countdown.':' Reveal the cards when you’re ready.');}
  if(game.finished){$('#turn-label').textContent=game.round>=100?'100-ROUND LIMIT REACHED':'ALL CARDS COLLECTED';$('#message').textContent=game.finished==='tie'?'An even match. Play again?':game.finished==='player'?'You won the match!':'Computer won the match.';$('#explanation').textContent=`Final decks: you ${game.player.length} · computer ${game.computer.length}. Deal a new match above.`;$('#deal').textContent='Play again · Shuffle & deal'}
 }
 function cancelReveal(){cries.stop();revealRun++;revealing=false;document.querySelectorAll('.reveal-overlay').forEach(overlay=>{overlay.getAnimations({subtree:true}).forEach(animation=>animation.cancel());overlay.remove()});$('.table').removeAttribute('aria-busy')}
@@ -60,7 +88,7 @@ async function reveal(action,label,getCry){
  const ball=document.createElement('img');ball.src='./assets/poke-ball.png';ball.alt='';ball.width=90;ball.height=90;
  const caption=document.createElement('span');caption.textContent=label;overlay.append(ball,caption);$('#computer-card').append(overlay);
  $('.table').setAttribute('aria-busy','true');$('#message').textContent=label;$('#turn-label').textContent=game?.caller==='computer'?(online?'FRIEND’S TURN':'COMPUTER’S TURN'):'YOUR TURN';$('#explanation').textContent='The Poké Ball is spinning. Your cards will appear in a moment.';
- document.querySelectorAll('.stat,.cry-button,#next,#shuffle,#deal').forEach(button=>button.disabled=true);
+ document.querySelectorAll('.stat,.cry-button,#next,#shuffle,#deal,#auto-rounds').forEach(button=>button.disabled=true);
  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
   await ball.animate([{transform:'rotate(0deg) scale(.85)'},{transform:'rotate(320deg) scale(1.15)',offset:.5},{transform:'rotate(720deg) scale(1)'}],{duration:1000,easing:'cubic-bezier(.35,0,.25,1)'}).finished.catch(()=>{});
  }
@@ -70,8 +98,9 @@ async function reveal(action,label,getCry){
 }
 function play(key){if(!game||game.result||game.finished||revealing)return;document.querySelector(`#player-card [data-stat="${key}"]`)?.classList.add('called');reveal(()=>{computerCall=null;game=battle(game,key);render()},'Revealing the cards…',()=>game.result.computer)}
 $('#deal').onclick=()=>{if(revealing)return;if(online){window.dispatchEvent(new CustomEvent('online-action',{detail:{action:'start'}}));return}if(game&&!game.finished){$('#restart-dialog').showModal();return}start()};
-function start(){cancelReveal();computerCall=null;game=deal(cards,Number(document.querySelector('[name="size"]:checked').value));shuffled=false;$('#deal').textContent='New match · Shuffle & deal';render();cries.play(game.player[0]);$('.table').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'})}
-$('#next').onclick=()=>{if(revealing)return;if(online)return;if(computerCall){play(computerCall);return}if(!game?.result||game.finished)return;game=nextRound(game);shuffled=false;render();if(game.caller==='computer')reveal(()=>{computerCall=bestStat(game.computer[0],cards);render()},'Computer is choosing a stat…');else reveal(()=>render(),'Drawing your next card…',()=>game.player[0])};
+function start(){clearSoloCountdown();cancelReveal();computerCall=null;game=deal(cards,Number(document.querySelector('[name="size"]:checked').value));shuffled=false;$('#deal').textContent='New match · Shuffle & deal';render();cries.play(game.player[0]);$('.table').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'})}
+function advanceSolo(){if(revealing||online)return;if(computerCall){play(computerCall);return}if(!game?.result||game.finished)return;game=nextRound(game);shuffled=false;render();if(game.caller==='computer')reveal(()=>{computerCall=bestStat(game.computer[0],cards);render()},'Computer is choosing a stat…');else reveal(()=>render(),'Drawing your next card…',()=>game.player[0])}
+$('#next').onclick=()=>{if(revealing)return;if(online){window.dispatchEvent(new CustomEvent('online-action',{detail:{action:'next'}}));return}advanceSolo()};
 $('#shuffle').onclick=()=>{if(revealing)return;if(online){window.dispatchEvent(new CustomEvent('online-action',{detail:{action:'shuffle'}}));return}if(!game?.result||game.finished||shuffled)return;game=shuffleDecks(game);shuffled=true;render();$('#explanation').textContent+=' Both decks shuffled for the next round.'};
 $('#rules').onclick=()=>$('#rules-dialog').showModal();$('.close').onclick=()=>$('#rules-dialog').close();$('#rules-dialog').addEventListener('click',e=>{if(e.target===$('#rules-dialog'))$('#rules-dialog').close()});
 const restart=document.createElement('dialog');restart.id='restart-dialog';restart.innerHTML='<p class="eyebrow">FRESH START</p><h2>Deal a new match?</h2><p>Your current match will end. Both decks will be shuffled and dealt again.</p><div style="display:flex;gap:16px"><button class="primary" id="restart-confirm">Deal new match</button><button class="text-button" id="restart-cancel">Keep playing</button></div>';document.body.append(restart);$('#restart-confirm').onclick=()=>{restart.close();start()};$('#restart-cancel').onclick=()=>restart.close();
@@ -82,12 +111,12 @@ function renderOnline(){
  const state=onlineState,g=state?.game;game=g;updateProfilePicker();
  $('#opponent-name').textContent=opponentName();$('#opponent-avatar').textContent='P2';$('#opponent-description').textContent='Friend card is face down';
  $('#deal').disabled=!state||!state.joined||state.seat!==0||!!(g&&!g.finished)||state.phase==='closed';$('#deal').textContent=state?.seat===1?'Room creator deals':g?.finished?'Rematch · Shuffle & deal':'Deal the room';
- $('#sizes').disabled=!!state?.code;$('#next').hidden=true;$('#shuffle').disabled=!g?.result||!!g.finished||state?.ready||state?.shuffled;$('#shuffle').textContent=state?.shuffled?'✓ Your deck shuffled':'⤨ Shuffle my deck';
+ $('#sizes').disabled=!!state?.code;$('#next').hidden=state?.autoRounds!==false||!g?.result||!!g.finished;$('#next').disabled=false;$('#next').textContent='Next round';$('#shuffle').disabled=!g?.result||!!g.finished||state?.ready||state?.shuffled;$('#shuffle').textContent=state?.shuffled?'✓ Your deck shuffled':'⤨ Shuffle my deck';
  $('#player-count').textContent=g?.playerCount??'—';$('#computer-count').textContent=g?.computerCount??'—';
  $('#player-card').replaceChildren(g?.card?cardView(g.card,'player'):back());$('#computer-card').replaceChildren(g?.result?cardView(g.result.computer,'computer'):back());
  if(!g){$('#turn-label').textContent='ROOM '+(state?.code||'');$('#message').textContent=state?.joined?(state.seat===0?'Your friend joined. Deal the cards.':'You joined. Waiting for the creator to deal.'):'Share the code to invite a friend.';$('#explanation').textContent='Each player joins on their own browser or device. The room lasts 24 hours after the last move.';if(!state?.code){$('#message').textContent='Create a room or enter your friend’s code.';$('#explanation').textContent='Leave this room and create a new one to play again.'}return}
 
- if(g.result){const r=g.result,label=STATS.find(s=>s[0]===r.key)[1];$('#turn-label').textContent=`${r.caller==='player'?'YOU':'FRIEND'} CALLED ${label.toUpperCase()}`;$('#message').textContent=r.winner==='tie'?'A tie. Cards go back.':r.winner==='player'?'That round is yours.':'Your friend takes this one.';$('#explanation').textContent=`${name(r.player.name)} ${r.player[r.key]} vs ${name(r.computer.name)} ${r.computer[r.key]}. ${r.key==='rank'?'Lower rank wins.':'Higher wins.'} ${g.finished?'':'The next round starts automatically.'}`}
+ if(g.result){const r=g.result,label=STATS.find(s=>s[0]===r.key)[1];$('#turn-label').textContent=`${r.caller==='player'?'YOU':'FRIEND'} CALLED ${label.toUpperCase()}`;$('#message').textContent=r.winner==='tie'?'A tie. Cards go back.':r.winner==='player'?'That round is yours.':'Your friend takes this one.';$('#explanation').textContent=`${name(r.player.name)} ${r.player[r.key]} vs ${name(r.computer.name)} ${r.computer[r.key]}. ${r.key==='rank'?'Lower rank wins.':'Higher wins.'} ${g.finished?'':state.autoRounds===false?'Either player can start the next round.':'The next round starts automatically.'}`}
  else{$('#turn-label').textContent=g.caller==='player'?'YOUR TURN TO CALL':'FRIEND’S TURN TO CALL';$('#message').textContent=g.caller==='player'?'Choose your strongest stat.':'Your friend is choosing a stat.';$('#explanation').textContent='Both cards reveal together when the caller chooses. Lower power rank is better.'}
  if(g.finished){$('#turn-label').textContent=g.round>=100?'100-ROUND LIMIT REACHED':'ALL CARDS COLLECTED';$('#message').textContent=g.finished==='tie'?'The match is a draw.':g.finished==='player'?'You won the match!':'Your friend won the match.';$('#explanation').textContent=`Final decks: you ${g.playerCount} · friend ${g.computerCount}. The room creator can deal a rematch.`}
  if(state.phase==='closed'){$('#message').textContent='A player left the room.';$('#explanation').textContent='Leave this room and create a new one to play again.';$('#next').hidden=true;$('#shuffle').disabled=true;document.querySelectorAll('.stat').forEach(button=>button.disabled=true)}
