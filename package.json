@@ -6,6 +6,6 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env.local server/dev.mjs",
     "test": "node game.test.mjs && node --test server/*.test.mjs",
-    "build": "node scripts/check-assets.mjs && node --check dist/app.js && node --check dist/multiplayer.js"
+    "build": "node scripts/check-assets.mjs && node --check dist/app.js && node --check dist/multiplayer.js && node --check dist/orientation.js"
   }
 }
