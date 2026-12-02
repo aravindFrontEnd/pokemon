@@ -1,0 +1,16 @@
+{
+  "pokemon_count": 1025,
+  "unique_ids": 1025,
+  "names_checked_against": "PokeAPI/pokeapi data/v2/csv/pokemon.csv",
+  "artwork_checked_against": "PokeAPI/sprites official-artwork Git blob hashes",
+  "artwork_tree_sha": "b8351f2ecfc0986b072ef0175fbde18689685849",
+  "cries_checked_against": "PokeAPI/cries latest/<same ID>.ogg re-encoded with the same AAC settings and compared by SHA-256",
+  "name_and_path_mismatches": 0,
+  "artwork_mismatches": 0,
+  "cry_mismatches": 0,
+  "errors": [],
+  "listened_to_every_cry": false,
+  "scope_note": "Verifies identity and content against Pok\u00e9API sources; does not independently classify Pok\u00e9mon by sight or sound.",
+  "stats_types_height_weight_mismatches": 0,
+  "game_preparation_associations_verified": 1025
+}
